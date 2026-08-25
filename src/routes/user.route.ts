@@ -16,7 +16,7 @@ userRouter.get("/", requireRole("Owner", "Admin"), listUsers);
 
 userRouter.post("/invite", requireRole("Owner", "Admin"), inviteUser);
 
-userRouter.patch("/:id/role", requireRole("Owner"), updateUserRole);
+userRouter.patch("/:id/role", requireRole("Owner",'Admin'), updateUserRole);
 
 userRouter.delete("/:id", requireRole("Owner"), deleteUser);
 

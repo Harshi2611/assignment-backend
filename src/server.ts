@@ -5,6 +5,7 @@ import sequelize from "./config/database";
 import { redisClient } from "./lib/redis";
 import { initSocket } from "./lib/socket";
 import "./queues/file.worker";
+import { transporter } from "./services/mail.service";
 
 const PORT = Number(process.env.PORT) || 8000;
 
@@ -12,6 +13,8 @@ const startServer = async () => {
   try {
     await sequelize.authenticate();
     await redisClient.ping();
+    await transporter.verify();
+    console.log("SMTP connected");
     console.log("Redis connected");
     console.log("✅ PostgreSQL connected");
 
