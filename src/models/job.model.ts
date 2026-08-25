@@ -57,7 +57,7 @@ export default class Job extends Model {
   declare file: File;
 
   // BullMQ's own job id, so the DB row is our durable mirror of queue state
-  @AllowNull(false)
+  @AllowNull(true)
   @Column(DataTypes.STRING(100))
   declare bullmq_job_id: string;
 

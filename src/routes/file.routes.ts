@@ -37,12 +37,16 @@ fileRouter.get(
   fileStatusController,
 );
 
-fileRouter.get("/:id/download", requireRole("Viewer"), fileDownloadController);
+fileRouter.get(
+  "/:id/download",
+  requireRole("Owner", "Admin", "Editor"),
+  fileDownloadController,
+);
 
-fileRouter.delete("/:id", requireRole("Admin"), fileRemoveController);
+fileRouter.delete("/:id", requireRole("Owner"), fileRemoveController);
 
-fileRouter.get("/reports/summary", requireRole("Admin"), fileSummaryController);
+fileRouter.get("/reports/summary", requireRole("Owner"), fileSummaryController);
 
-fileRouter.get("/jobs/:id/retry", requireRole("Admin"), retryController);
+fileRouter.get("/jobs/:id/retry", requireRole("Owner"), retryController);
 
 export default fileRouter;

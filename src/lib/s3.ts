@@ -48,6 +48,27 @@ export const getPresignedPutUrl = async (
   return getSignedUrl(s3Client, command, { expiresIn: 300 }); // 5 min to complete upload
 };
 
+export const putObjectDirect = async (
+  storageKey: string,
+  buffer: Buffer,
+  mimeType: string,
+): Promise<void> => {
+  if (USE_LOCAL_STORAGE) {
+    ensureLocalDir(storageKey);
+    fs.writeFileSync(path.join(LOCAL_STORAGE_DIR, storageKey), buffer);
+    return;
+  }
+
+  await s3Client.send(
+    new PutObjectCommand({
+      Bucket: BUCKET_NAME,
+      Key: storageKey,
+      Body: buffer,
+      ContentType: mimeType,
+    }),
+  );
+};
+
 // Used by the download endpoint — never stream raw bytes from the API server
 export const getPresignedGetUrl = async (
   storageKey: string,

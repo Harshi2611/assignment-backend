@@ -1,11 +1,20 @@
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
 import jwt from "jsonwebtoken";
-import { Role } from "../middleware/authorization.middleware";
+import { Role } from "../models";
+import {
+  createInvite,
+  deleteByIdInOrganization,
+  findAndCountByOrganization,
+  findByEmailInOrganization,
+  findByIdInOrganization,
+  findPendingInvite,
+  updateRole,
+  updateUserRoleRepository,
+} from "../repositories/user.repository";
 import { mailService } from "../services/mail.service";
 import { getRequiredSecret } from "../utils/auth-token";
 import { generalResponse } from "../utils/generalResponse";
-import { createInvite, findAndCountByOrganization, findByEmailInOrganization, findPendingInvite, updateRole } from "../repositories/user.repository";
 
 export const listUsers = async (req: Request, res: Response) => {
   const page = Math.max(1, Number(req.query.page) || 1);
@@ -57,10 +66,25 @@ export const inviteUser = async (req: Request, res: Response) => {
       );
     }
 
-    const existingUser = await findByEmailInOrganization(
-      email,
-      organizationId,
-    );
+    const role = await Role.findByPk(roleId);
+
+    if (!role) {
+      return generalResponse(res, null, "Invalid role", false, "error", 400);
+    }
+
+    // Owner cannot be assigned through invitation
+    if (role.name === "Owner") {
+      return generalResponse(
+        res,
+        null,
+        "Owner role cannot be assigned through invitation",
+        false,
+        "error",
+        403,
+      );
+    }
+
+    const existingUser = await findByEmailInOrganization(email, organizationId);
 
     if (existingUser) {
       return generalResponse(
@@ -74,10 +98,7 @@ export const inviteUser = async (req: Request, res: Response) => {
     }
 
     // 3. Check existing pending invitation
-    const existingInvite = await findPendingInvite(
-      email,
-      organizationId,
-    );
+    const existingInvite = await findPendingInvite(email, organizationId);
 
     if (existingInvite) {
       return generalResponse(
@@ -163,52 +184,141 @@ export const inviteUser = async (req: Request, res: Response) => {
 };
 
 export const updateUserRole = async (req: Request, res: Response) => {
-  const targetUserId = Number(req.params.id);
-  const { role } = req.body as { role: Role };
+  try {
+    const userId = req.params.id;
+    const { roleId } = req.body as {
+      roleId: string;
+    };
 
-  if (!role) {
-    return generalResponse(res, null, "Role is required", false, "error", 400);
-  }
+    const organizationId = req.organization?.id;
+    const currentUserId = req.user?.id;
 
-  const roleId = roleIdFromName(role);
-  if (!roleId) {
-    return generalResponse(res, null, "Invalid role", false, "error", 400);
-  }
+    if (!organizationId || !currentUserId) {
+      return generalResponse(
+        res,
+        null,
+        "Organization or user context is missing",
+        false,
+        "error",
+        401,
+      );
+    }
 
-  const targetUser = await findUserById(
-    targetUserId,
-    req.organization!.id,
-  );
-  if (!targetUser) {
+    // Prevent changing your own role
+    if (userId === currentUserId) {
+      return generalResponse(
+        res,
+        null,
+        "You cannot change your own role",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    // Check target user exists in same organization
+    const user = await findByIdInOrganization(userId as string, organizationId);
+
+    if (!user) {
+      return generalResponse(res, null, "User not found", false, "error", 404);
+    }
+
+    // Check role exists
+    const role = await Role.findByPk(roleId);
+
+    if (!role) {
+      return generalResponse(res, null, "Invalid role", false, "error", 400);
+    }
+
+    // Don't allow assigning Owner
+    if (role.name === "Owner") {
+      return generalResponse(
+        res,
+        null,
+        "Owner role cannot be assigned",
+        false,
+        "error",
+        403,
+      );
+    }
+
+    await updateUserRoleRepository(userId as string, organizationId, roleId);
+
     return generalResponse(
       res,
       null,
-      "User not found in this organization",
-      false,
-      "error",
-      404,
+      "User role updated successfully",
+      true,
+      "success",
+      200,
     );
-  }
+  } catch (error) {
+    console.error("Update user role error:", error);
 
-  if (targetUser.id === req.user!.user_id) {
     return generalResponse(
       res,
       null,
-      "You cannot change your own role",
+      "Failed to update user role",
       false,
       "error",
-      400,
+      500,
     );
   }
+};
 
-  await updateRole(targetUserId, req.organization!.id, roleId);
+export const deleteUser = async (req: Request, res: Response) => {
+  try {
+    const userId = req.params.id;
+    const organizationId = req.organization?.id;
+    const currentUserId = req.user?.id;
 
-  return generalResponse(
-    res,
-    { id: targetUserId, role },
-    "Role updated",
-    true,
-    "success",
-    200,
-  );
+    if (!organizationId || !currentUserId) {
+      return generalResponse(
+        res,
+        null,
+        "Organization or user context is missing",
+        false,
+        "error",
+        401,
+      );
+    }
+
+    // Prevent deleting yourself
+    if (userId === currentUserId) {
+      return generalResponse(
+        res,
+        null,
+        "You cannot delete your own account",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    const deletedCount = await deleteByIdInOrganization(userId as string, organizationId);
+
+    if (!deletedCount) {
+      return generalResponse(res, null, "User not found", false, "error", 404);
+    }
+
+    return generalResponse(
+      res,
+      null,
+      "User deleted successfully",
+      true,
+      "success",
+      200,
+    );
+  } catch (error) {
+    console.error("Delete user error:", error);
+
+    return generalResponse(
+      res,
+      null,
+      "Failed to delete user",
+      false,
+      "error",
+      500,
+    );
+  }
 };

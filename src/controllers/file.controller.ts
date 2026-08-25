@@ -12,12 +12,6 @@ import { generalResponse } from "../utils/generalResponse";
 
 export const fileUploadController = async (req: Request, res: Response) => {
   try {
-    console.log(
-      "🚀 ~ :14 ~ fileUploadController ~ req.organization?.id:",
-      req.organization?.id,
-      req.user?.id,
-      req.file,
-    );
     const result = await uploadAndEnqueueFileService({
       organizationId: req.organization?.id as string,
       userId: req.user?.id as string,
@@ -29,7 +23,7 @@ export const fileUploadController = async (req: Request, res: Response) => {
       ...result,
     });
   } catch (err) {
-    console.log("🚀 ~ :12 ~ fileUploadController ~ err:", err);
+    console.log("🚀 ~ :13 ~ fileUploadController ~ err:", err);
 
     return generalResponse(
       res,

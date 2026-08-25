@@ -31,7 +31,7 @@ module.exports = {
       },
       bullmq_job_id: {
         type: Sequelize.STRING(100),
-        allowNull: false,
+        allowNull: true,
       },
       status: {
         type: Sequelize.ENUM(

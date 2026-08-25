@@ -3,7 +3,7 @@ import Job, { JobStatus } from "../models/job.model";
 export const createJobRepository = async (data: {
   organization_id: string;
   file_id: string;
-  bullmq_job_id: string;
+  bullmq_job_id: string | null;
 }) => {
   return Job.create({ ...data, status: JobStatus.QUEUED });
 };
@@ -28,8 +28,29 @@ export const updateJobStatusRepository = async (
   return count > 0;
 };
 
-export const markJobDeadLetterRepository = async (id: string, lastError: string) => {
+export const markJobDeadLetterRepository = async (
+  id: string,
+  lastError: string,
+) => {
   return updateJobStatusRepository(id, JobStatus.DEAD_LETTER, {
     last_error: lastError,
   });
+};
+
+// repositories/job.repository.ts
+
+export const updateJobBullmqIdRepository = async (
+  jobId: string,
+  bullmqJobId: string,
+) => {
+  return Job.update(
+    {
+      bullmq_job_id: bullmqJobId,
+    },
+    {
+      where: {
+        id: jobId,
+      },
+    },
+  );
 };

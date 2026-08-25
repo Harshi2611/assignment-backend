@@ -25,6 +25,7 @@ import Role from "./role.model";
 @Table({
   timestamps: true,
   tableName: "users",
+  paranoid: true,
 })
 export default class User extends Model<
   UserAttributesType,

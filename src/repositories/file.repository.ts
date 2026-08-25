@@ -1,5 +1,6 @@
 import { Op, WhereOptions } from "sequelize";
 import File, { FileStatus, FileType } from "../models/file.model";
+import { Job } from "../models";
 
 interface ListFilesParams {
   organizationId: string;
@@ -54,6 +55,16 @@ export const listFilesRepository = async (params: ListFilesParams) => {
       "uploaded_by",
       "created_at",
     ],
+    include: [
+      {
+        model: Job,
+        as: "jobs",
+        attributes: ["id", "status"],
+        separate: true,
+        limit: 1,
+        order: [["created_at", "DESC"]],
+      },
+    ],
     order: [["created_at", "DESC"]],
     offset,
     limit: params.limit,
@@ -77,14 +88,19 @@ export const updateFileStatusRepository = async (
   return count > 0;
 };
 
-export const softDeleteFileRepository = async (id: string, organizationId: string) => {
+export const softDeleteFileRepository = async (
+  id: string,
+  organizationId: string,
+) => {
   const count = await File.destroy({
     where: { id, organization_id: organizationId },
   });
   return count > 0;
 };
 
-export const aggregateFileSummaryRepository = async (organizationId: string) => {
+export const aggregateFileSummaryRepository = async (
+  organizationId: string,
+) => {
   const totalFiles = await File.count({
     where: { organization_id: organizationId },
   });
@@ -119,4 +135,14 @@ export const aggregateFileSummaryRepository = async (organizationId: string) => 
     filesPerStatus: byStatus,
     uploadedThisWeek,
   };
+};
+export const findFileByIdScoped = async (
+  id: string,
+  organizationId: string,
+  options: { paranoid?: boolean } = {},
+) => {
+  return File.findOne({
+    where: { id, organization_id: organizationId },
+    paranoid: options.paranoid ?? true,
+  });
 };

@@ -8,6 +8,7 @@ import {
   Default,
   DeletedAt,
   ForeignKey,
+  HasMany,
   Model,
   PrimaryKey,
   Table,
@@ -16,6 +17,7 @@ import {
 
 import Organization from "./organization.model";
 import User from "./user.model";
+import Job from "./job.model";
 
 export enum FileType {
   PDF = "pdf",
@@ -33,7 +35,7 @@ export enum FileStatus {
 
 @Table({
   timestamps: true,
-  paranoid: true, // adds deleted_at, DELETE /files/:id becomes soft delete
+  paranoid: true,
   tableName: "files",
   indexes: [
     // serves GET /files?status= and dashboard aggregation
@@ -102,6 +104,9 @@ export default class File extends Model {
 
   @Column(DataTypes.TEXT)
   declare failure_reason: string | null;
+
+ @HasMany(() => Job, "file_id")
+  declare jobs: Job[];
 
   @CreatedAt
   declare created_at: Date;

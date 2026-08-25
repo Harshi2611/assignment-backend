@@ -148,3 +148,42 @@ export const markInviteAccepted = async (invitationId: string) => {
     },
   );
 };
+
+export const deleteByIdInOrganization = async (
+  userId: string,
+  organizationId: string,
+) => {
+  return User.destroy({
+    where: {
+      id: userId,
+      organization_id: organizationId,
+    },
+  });
+};
+
+export const updateUserRoleRepository = async (
+  userId: string,
+  organizationId: string,
+  roleId: string,
+) => {
+  return User.update(
+    {
+      role_id: roleId,
+    },
+    {
+      where: {
+        id: userId,
+        organization_id: organizationId,
+      },
+    },
+  );
+};
+
+export const findByIdInOrganization = async (
+  userId: string,
+  organizationId: string,
+) => {
+  return User.findOne({
+    where: { id: userId, organization_id: organizationId },
+  });
+};

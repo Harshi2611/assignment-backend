@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  deleteUser,
   inviteUser,
   listUsers,
   updateUserRole,
@@ -16,5 +17,7 @@ userRouter.get("/", requireRole("Owner", "Admin"), listUsers);
 userRouter.post("/invite", requireRole("Owner", "Admin"), inviteUser);
 
 userRouter.patch("/:id/role", requireRole("Owner"), updateUserRole);
+
+userRouter.delete("/:id", requireRole("Owner"), deleteUser);
 
 export default userRouter;

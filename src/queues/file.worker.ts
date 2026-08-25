@@ -1,11 +1,14 @@
 import { Job, Worker } from "bullmq";
 import { redisConnection } from "../lib/redis";
-import { getObjectBuffer } from "../lib/s3";
+import { deleteObject, getObjectBuffer } from "../lib/s3";
 import { FileStatus } from "../models/file.model";
 import { JobStatus } from "../models/job.model";
 
 import { io } from "../lib/socket";
-import { updateFileStatusRepository } from "../repositories/file.repository";
+import {
+  findFileByIdScoped,
+  updateFileStatusRepository,
+} from "../repositories/file.repository";
 import {
   findJobByBullmqIdRepository,
   markJobDeadLetterRepository,
@@ -15,36 +18,43 @@ import { deadLetterQueue } from "./file.queue";
 
 interface FileJobData {
   fileId: string;
+  jobId: string;
   organizationId: string;
 }
 
 const MAX_ATTEMPTS = 3;
 
-const processFileJob = async (job: Job<FileJobData>) => {
-  const { fileId, organizationId } = job.data;
+const handleProcessFile = async (job: Job<FileJobData>) => {
+  const { fileId, organizationId, jobId } = job.data;
+  // throw new Error("Forced processing failure");
 
-  const jobRecord = await findJobByBullmqIdRepository(job.id as string);
-  if (jobRecord)
-    await updateJobStatusRepository(jobRecord.id, JobStatus.ACTIVE);
+  await updateJobStatusRepository(jobId, JobStatus.ACTIVE);
 
   await updateFileStatusRepository(
     fileId,
     organizationId,
     FileStatus.PROCESSING,
   );
+
   io.to(`org:${organizationId}`).emit("file:status", {
     fileId,
-    status: "processing",
+    status: FileStatus.PROCESSING,
   });
 
-  // Stage 4 — extract metadata + generate thumbnail
-  const buffer = await getObjectBuffer(`${organizationId}/${fileId}`); // adjust key lookup as needed
-  const metadata: Record<string, unknown> = {};
+  // Get file record to get the actual S3 storage key
+  const file = await findFileByIdScoped(fileId, organizationId);
 
-  // TODO: real extraction — pdf-lib for page count, sharp for image dimensions/thumbnail
-  // kept minimal here so the pipeline runs end-to-end; swap in real logic per file_type
-  metadata.processedAt = new Date().toISOString();
-  metadata.sizeBytes = buffer.length;
+  if (!file) {
+    throw new Error("FILE_NOT_FOUND");
+  }
+
+  // Use the actual storage key
+  const buffer = await getObjectBuffer(file.storage_key);
+
+  const metadata: Record<string, unknown> = {
+    processedAt: new Date().toISOString(),
+    sizeBytes: buffer.length,
+  };
 
   await updateFileStatusRepository(
     fileId,
@@ -55,20 +65,53 @@ const processFileJob = async (job: Job<FileJobData>) => {
     },
   );
 
-  if (jobRecord)
-    await updateJobStatusRepository(jobRecord.id, JobStatus.COMPLETED);
+  await updateJobStatusRepository(jobId, JobStatus.COMPLETED);
 
   io.to(`org:${organizationId}`).emit("file:status", {
     fileId,
-    status: "processed",
+    status: FileStatus.PROCESSED,
   });
 
-  return { fileId, status: "processed" };
+  return {
+    fileId,
+    status: FileStatus.PROCESSED,
+  };
+};
+
+const handleDeleteS3Object = async (job: Job<FileJobData>) => {
+  const { fileId, organizationId } = job.data;
+
+  // paranoid: false — the file row is soft-deleted, so we must bypass
+  // the default paranoid filter to still find its storage_key
+  const file = await findFileByIdScoped(fileId, organizationId, {
+    paranoid: false,
+  });
+
+  if (!file) {
+    // nothing to clean up — file record doesn't exist at all
+    return { fileId, status: "skipped" };
+  }
+
+  await deleteObject(file.storage_key);
+
+  return { fileId, status: "deleted" };
+};
+
+// Dispatcher — routes each job to its handler based on job.name
+const processJob = async (job: Job<FileJobData>) => {
+  switch (job.name) {
+    case "process-file":
+      return handleProcessFile(job);
+    case "delete-s3-object":
+      return handleDeleteS3Object(job);
+    default:
+      throw new Error(`Unknown job type: ${job.name}`);
+  }
 };
 
 export const fileWorker = new Worker<FileJobData>(
   "file-processing",
-  processFileJob,
+  processJob,
   {
     connection: redisConnection,
     concurrency: 5,
@@ -82,21 +125,23 @@ fileWorker.on("failed", async (job, err) => {
   const jobRecord = await findJobByBullmqIdRepository(job.id as string);
 
   if (job.attemptsMade >= MAX_ATTEMPTS) {
-    // final failure — move to dead-letter queue
-    await updateFileStatusRepository(
-      fileId,
-      organizationId,
-      FileStatus.FAILED,
-      {
-        failure_reason: err.message,
-      },
-    );
+    if (job.name === "process-file") {
+      await updateFileStatusRepository(
+        fileId,
+        organizationId,
+        FileStatus.FAILED,
+        {
+          failure_reason: err.message,
+        },
+      );
+      io.to(`org:${organizationId}`).emit("file:status", {
+        fileId,
+        status: "failed",
+      });
+    }
+
     if (jobRecord) await markJobDeadLetterRepository(jobRecord.id, err.message);
-    await deadLetterQueue.add("dead-letter-file", job.data, { jobId: job.id });
-    io.to(`org:${organizationId}`).emit("file:status", {
-      fileId,
-      status: "failed",
-    });
+    await deadLetterQueue.add(job.name, job.data);
   } else {
     if (jobRecord) {
       await updateJobStatusRepository(jobRecord.id, JobStatus.FAILED, {

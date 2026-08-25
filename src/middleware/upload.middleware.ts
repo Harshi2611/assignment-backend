@@ -9,7 +9,7 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
 };
 
-const MAX_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25
 
 const storage = multer.memoryStorage(); // buffer goes straight to S3 / disk in the service layer
 

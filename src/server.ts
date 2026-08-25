@@ -4,6 +4,7 @@ import app from "./app";
 import sequelize from "./config/database";
 import { redisClient } from "./lib/redis";
 import { initSocket } from "./lib/socket";
+import "./queues/file.worker";
 
 const PORT = Number(process.env.PORT) || 8000;
 
@@ -16,7 +17,7 @@ const startServer = async () => {
 
     const server = http.createServer(app);
     initSocket(server);
-    app.listen(PORT, () => {
+    server.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   } catch (error) {

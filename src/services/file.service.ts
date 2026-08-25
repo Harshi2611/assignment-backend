@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { getPresignedGetUrl, getPresignedPutUrl } from "../lib/s3";
+import { getPresignedGetUrl, putObjectDirect } from "../lib/s3";
 import { FileStatus, FileType } from "../models/file.model";
 import { fileQueue } from "../queues/file.queue";
 import {
@@ -9,7 +9,10 @@ import {
   listFilesRepository,
   softDeleteFileRepository,
 } from "../repositories/file.repository";
-import { createJobRepository } from "../repositories/job.repository";
+import {
+  createJobRepository,
+  updateJobBullmqIdRepository,
+} from "../repositories/job.repository";
 
 const MIME_TO_TYPE: Record<string, FileType> = {
   "application/pdf": FileType.PDF,
@@ -25,12 +28,12 @@ export const uploadAndEnqueueFileService = async (params: {
   file: Express.Multer.File;
 }) => {
   const { organizationId, userId, file } = params;
-  console.log("🚀 ~ :22 ~ uploadAndEnqueueFileService ~ userId:", userId);
   const fileType = MIME_TO_TYPE[file.mimetype];
   const storageKey = `${organizationId}/${randomUUID()}-${file.originalname}`;
 
   // Stage 2 — store file (S3 or local fallback handled inside s3 lib)
-  await getPresignedPutUrl(storageKey, file.mimetype);
+  await putObjectDirect(storageKey, file.buffer, file.mimetype);
+
   // in a real impl, PUT the buffer to that URL here, or write to local disk fallback
 
   const fileRecord = await createFileRepository({
@@ -43,18 +46,18 @@ export const uploadAndEnqueueFileService = async (params: {
     size_bytes: file.size,
   });
 
-  // Stage 3 — enqueue job, return 202 immediately, never block on processing
-  const bullJob = await fileQueue.add(
-    "process-file",
-    { fileId: fileRecord.id, organizationId },
-    { attempts: 3, backoff: { type: "exponential", delay: 5000 } },
-  );
-
   const jobRecord = await createJobRepository({
     organization_id: organizationId,
     file_id: fileRecord.id,
-    bullmq_job_id: bullJob.id as string,
+    bullmq_job_id: null,
   });
+  // Stage 3 — enqueue job, return 202 immediately, never block on processing
+  const bullJob = await fileQueue.add(
+    "process-file",
+    { fileId: fileRecord.id, organizationId, jobId: jobRecord.id },
+    { attempts: 3, backoff: { type: "exponential", delay: 5000 } },
+  );
+  await updateJobBullmqIdRepository(jobRecord.id, bullJob.id as string);
 
   return { fileId: fileRecord.id, jobId: jobRecord.id };
 };
