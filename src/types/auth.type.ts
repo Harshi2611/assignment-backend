@@ -4,6 +4,8 @@ export interface AuthTokenPayload {
   email: string;
   role_id: string;
   role_name: string;
+  name: string;
+  organization_name: string;
 }
 
 export interface AuthTokens {

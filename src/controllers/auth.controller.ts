@@ -1,10 +1,11 @@
 import bcrypt from "bcryptjs";
 import { Request, Response } from "express";
+import jwt from "jsonwebtoken";
 import { UniqueConstraintError } from "sequelize";
 
-import * as authRepository from "../repositories/auth.repository";
 import { AuthTokenPayload } from "../types/auth.type";
 import {
+  getRequiredSecret,
   issueAuthTokens,
   REFRESH_COOKIE_NAME,
   REFRESH_TOKEN_MAX_AGE_MS,
@@ -12,6 +13,8 @@ import {
 } from "../utils/auth-token";
 import { generalResponse } from "../utils/generalResponse";
 import { LoginInput } from "../validators/auth.schema";
+import { createTenantAndOwner, findUserByEmail, findUserById, rotateRefreshToken, saveRefreshToken } from "../repositories/auth.repository";
+import { createUser, findByEmailInOrganization, findPendingInviteByEmailAndOrganization, markInviteAccepted, markInviteExpired } from "../repositories/user.repository";
 
 const refreshCookieOptions = {
   httpOnly: true,
@@ -20,6 +23,14 @@ const refreshCookieOptions = {
   maxAge: REFRESH_TOKEN_MAX_AGE_MS,
   path: "/api/v1/auth",
 };
+interface InviteTokenPayload {
+  email: string;
+  role_id: string;
+  organization_id: string;
+  type: "invite";
+  iat: number;
+  exp: number;
+}
 
 const toTokenPayload = (user: {
   id: string;
@@ -27,10 +38,15 @@ const toTokenPayload = (user: {
   email: string;
   role_id: string;
   role: { name: string };
+  organization: { name: string };
+  first_name: string;
+  last_name: string;
 }): AuthTokenPayload => ({
   user_id: user.id,
   organization_id: user.organization_id,
+  name: `${user.first_name} ${user.last_name}`,
   email: user.email,
+  organization_name: user.organization.name,
   role_id: user.role_id,
   role_name: user.role.name,
 });
@@ -59,7 +75,7 @@ export const register = async (request: Request, response: Response) => {
     const last_name = nameParts.slice(1).join(" ");
 
     const { user, organization, role } =
-      await authRepository.createTenantAndOwner({
+      await createTenantAndOwner({
         organizationName: org_name,
         firstName: first_name,
         lastName: last_name,
@@ -72,9 +88,11 @@ export const register = async (request: Request, response: Response) => {
       email: user.email,
       role_id: role.id,
       role_name: role.name,
+      name: `${user.first_name} ${user.last_name}`,
+      organization_name: organization.name,
     });
     const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
-    await authRepository.saveRefreshToken(
+    await saveRefreshToken(
       user.id,
       refreshTokenHash,
       tokens.refreshTokenExpiresAt,
@@ -93,7 +111,8 @@ export const register = async (request: Request, response: Response) => {
           first_name: user.first_name,
           last_name: user.last_name,
           email: user.email,
-          role: role.name,
+          role_name: role.name,
+          role_id: role.id,
         },
       },
       "Registration successful",
@@ -114,7 +133,7 @@ export const register = async (request: Request, response: Response) => {
 
 export const login = async (request: Request, response: Response) => {
   const { email, password } = request.body as LoginInput;
-  const user = await authRepository.findUserByEmail(email);
+  const user = await findUserByEmail(email);
 
   if (!user || !(await bcrypt.compare(password, user.password))) {
     return generalResponse(
@@ -140,7 +159,7 @@ export const login = async (request: Request, response: Response) => {
 
   const tokens = issueAuthTokens(toTokenPayload(user));
   const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
-  await authRepository.saveRefreshToken(
+  await saveRefreshToken(
     user.id,
     refreshTokenHash,
     tokens.refreshTokenExpiresAt,
@@ -152,11 +171,12 @@ export const login = async (request: Request, response: Response) => {
     {
       accessToken: tokens.accessToken,
       user: {
-        id: user.id,
+        user_id: user.id,
         first_name: user.first_name,
         last_name: user.last_name,
         email: user.email,
         role_id: user.role_id,
+        role_name: user.role.name,
         organization_id: user.organization_id,
       },
     },
@@ -182,35 +202,57 @@ export const refresh = async (request: Request, response: Response) => {
   }
 
   let payload: AuthTokenPayload;
-
   try {
     payload = verifyRefreshToken(refreshToken);
   } catch {
     response.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
-    return response
-      .status(401)
-      .json({ message: "Invalid or expired refresh token" });
+    return generalResponse(
+      response,
+      null,
+      "Invalid or expired refresh token",
+      false,
+      "error",
+      401,
+    );
   }
 
-  const user = await authRepository.findUserById(payload.user_id);
+  const user = await findUserById(payload.user_id);
 
   if (
     !user ||
     !user.is_active ||
     !user.refresh_token ||
     !user.refresh_token_expires_at ||
-    user.refresh_token_expires_at <= new Date() ||
-    !(await bcrypt.compare(refreshToken, user.refresh_token))
+    user.refresh_token_expires_at <= new Date()
   ) {
     response.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
-    return response
-      .status(401)
-      .json({ message: "Invalid or expired refresh token" });
+    return generalResponse(
+      response,
+      null,
+      "Refresh token invalid or expired",
+      false,
+      "error",
+      401,
+    );
+  }
+
+  const isTokenValid = await bcrypt.compare(refreshToken, user.refresh_token);
+  if (!isTokenValid) {
+    response.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
+    return generalResponse(
+      response,
+      null,
+      "Refresh token does not match",
+      false,
+      "error",
+      401,
+    );
   }
 
   const tokens = issueAuthTokens(toTokenPayload(user));
   const nextRefreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
-  const rotated = await authRepository.rotateRefreshToken(
+
+  const rotated = await rotateRefreshToken(
     user.id,
     user.refresh_token,
     nextRefreshTokenHash,
@@ -219,20 +261,179 @@ export const refresh = async (request: Request, response: Response) => {
 
   if (!rotated) {
     response.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
-    return response
-      .status(401)
-      .json({ message: "Refresh token has already been used" });
+    return generalResponse(
+      response,
+      null,
+      "Refresh token has already been used",
+      false,
+      "error",
+      401,
+    );
   }
 
   setRefreshCookie(response, tokens.refreshToken);
+
   return generalResponse(
     response,
-    {
-      accessToken: tokens.accessToken,
-    },
+    { accessToken: tokens.accessToken },
     "Token refreshed successfully",
     false,
     "success",
     200,
   );
+};
+
+export const acceptInvite = async (req: Request, res: Response) => {
+  try {
+    const { token, firstName, lastName, password } = req.body as {
+      token: string;
+      firstName: string;
+      lastName: string;
+      password: string;
+    };
+
+    // 2. Verify invitation JWT
+    let payload: InviteTokenPayload;
+
+    try {
+      payload = jwt.verify(
+        token,
+        getRequiredSecret("JWT_INVITE_SECRET"),
+      ) as InviteTokenPayload;
+    } catch (error) {
+      return generalResponse(
+        res,
+        null,
+        "Invalid or expired invitation",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    // 3. Verify token type
+    if (payload.type !== "invite") {
+      return generalResponse(
+        res,
+        null,
+        "Invalid invitation token",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    // 4. Find invitation
+    const invitation =
+      await findPendingInviteByEmailAndOrganization(
+        payload.email,
+        payload.organization_id,
+      );
+
+    if (!invitation) {
+      return generalResponse(
+        res,
+        null,
+        "Invitation not found or already used",
+        false,
+        "error",
+        404,
+      );
+    }
+
+    // 5. Check expiration from DB
+    if (invitation.expires_at.getTime() < Date.now()) {
+      await markInviteExpired(invitation.id);
+
+      return generalResponse(
+        res,
+        null,
+        "Invitation has expired",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    // 6. Compare raw token with stored bcrypt hash
+    const isValidToken = await bcrypt.compare(token, invitation.token);
+
+    if (!isValidToken) {
+      return generalResponse(
+        res,
+        null,
+        "Invalid invitation token",
+        false,
+        "error",
+        400,
+      );
+    }
+
+    // 7. Make sure user doesn't already exist
+    const existingUser = await findByEmailInOrganization(
+      invitation.email,
+      invitation.organization_id,
+    );
+
+    if (existingUser) {
+      return generalResponse(
+        res,
+        null,
+        "User already exists in this organization",
+        false,
+        "error",
+        409,
+      );
+    }
+
+    // 8. Hash user's password
+    const hashedPassword = await bcrypt.hash(password, 12);
+
+    // 9. Create user
+    const user = await createUser({
+      organization_id: invitation.organization_id,
+      first_name: firstName.trim(),
+      last_name: lastName.trim(),
+      email: invitation.email,
+      password: hashedPassword,
+      role_id: invitation.role_id,
+      is_active: true,
+    });
+
+    // 10. Mark invitation as accepted
+    await markInviteAccepted(invitation.id);
+
+    // 11. Issue authentication tokens
+    const tokens = issueAuthTokens({
+      user_id: user.id,
+      organization_id: user.organization_id,
+      role_id: user.role_id,
+      role_name: invitation.role.name,
+      name: `${user.first_name} ${user.last_name}`,
+      organization_name: invitation.organization.name,
+      email: user.email,
+    });
+
+    return generalResponse(
+      res,
+      {
+        accessToken: tokens.accessToken,
+      },
+      "Invitation accepted successfully",
+      true,
+      "success",
+      201,
+    );
+  } catch (error) {
+    console.error("Accept invite error:", error);
+
+    return generalResponse(
+      res,
+      null,
+      "Failed to accept invitation",
+      false,
+      "error",
+      500,
+    );
+  }
 };

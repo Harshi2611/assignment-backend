@@ -1,7 +1,14 @@
-// services/mail.service.ts
-import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
+import nodemailer from "nodemailer";
 
-const ses = new SESClient({ region: process.env.AWS_REGION });
+const transporter = nodemailer.createTransport({
+  host: process.env.MAIL_HOST,
+  port: Number(process.env.MAIL_PORT) || 587,
+  secure: Number(process.env.MAIL_PORT) === 465,
+  auth: {
+    user: process.env.MAIL_USER,
+    pass: process.env.MAIL_PASSWORD,
+  },
+});
 
 export const mailService = {
   async sendInviteEmail({
@@ -17,23 +24,76 @@ export const mailService = {
     invitedByName: string;
     expiresAt: Date;
   }) {
-    await ses.send(
-      new SendEmailCommand({
-        Source: process.env.MAIL_FROM,
-        Destination: { ToAddresses: [to] },
-        Message: {
-          Subject: { Data: `You're invited to join ${organizationName}` },
-          Body: {
-            Html: {
-              Data: `
-              <p>${invitedByName} invited you to join <strong>${organizationName}</strong>.</p>
-              <p><a href="${inviteLink}">Accept invitation</a></p>
-              <p>This link expires at ${expiresAt.toUTCString()}.</p>
-            `,
-            },
-          },
-        },
-      }),
-    );
+    await transporter.sendMail({
+      from: process.env.MAIL_FROM,
+      to,
+
+      subject: `You're invited to join ${organizationName}`,
+
+      text: `
+${invitedByName} invited you to join ${organizationName}.
+
+Accept your invitation:
+${inviteLink}
+
+This invitation expires at ${expiresAt.toUTCString()}.
+      `,
+
+      html: `
+        <div style="
+          font-family: Arial, sans-serif;
+          max-width: 600px;
+          margin: 0 auto;
+          padding: 24px;
+        ">
+          <h2>You're invited!</h2>
+
+          <p>
+            <strong>${invitedByName}</strong> invited you to join
+            <strong>${organizationName}</strong>.
+          </p>
+
+          <p>
+            Click the button below to accept your invitation.
+          </p>
+
+          <p>
+            <a
+              href="${inviteLink}"
+              style="
+                display: inline-block;
+                padding: 12px 20px;
+                background-color: #2563eb;
+                color: #ffffff;
+                text-decoration: none;
+                border-radius: 6px;
+              "
+            >
+              Accept Invitation
+            </a>
+          </p>
+
+          <p>
+            Or copy and paste this link into your browser:
+          </p>
+
+          <p>
+            <a href="${inviteLink}">
+              ${inviteLink}
+            </a>
+          </p>
+
+          <p>
+            This invitation expires at
+            <strong>${expiresAt.toUTCString()}</strong>.
+          </p>
+
+          <p>
+            If you didn't expect this invitation, you can safely ignore
+            this email.
+          </p>
+        </div>
+      `,
+    });
   },
 };

@@ -1,33 +1,20 @@
 import { Router } from "express";
+import {
+  inviteUser,
+  listUsers,
+  updateUserRole,
+} from "../controllers/user.controller";
 import { authMiddleware } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/authorization.middleware";
 import { organizationMiddleware } from "../middleware/organization.middleware";
-import { inviteUser, listUsers, updateUserRole } from "../controllers/user.controller";
 
 const userRouter = Router();
+userRouter.use(authMiddleware, organizationMiddleware);
 
-userRouter.get(
-  "/users",
-  authMiddleware,
-  organizationMiddleware,
-  requireRole("Owner", "Admin"),
-  listUsers,
-);
+userRouter.get("/", requireRole("Owner", "Admin"), listUsers);
 
-userRouter.post(
-  "/users/invite",
-  authMiddleware,
-  organizationMiddleware,
-  requireRole("Owner", "Admin"),
-  inviteUser,
-);
+userRouter.post("/invite", requireRole("Owner", "Admin"), inviteUser);
 
-userRouter.patch(
-  "/users/:id/role",
-  authMiddleware,
-  organizationMiddleware,
-  requireRole("Owner"),
-  updateUserRole,
-);
+userRouter.patch("/:id/role", requireRole("Owner"), updateUserRole);
 
 export default userRouter;

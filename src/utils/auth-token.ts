@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 
 import { AuthTokenPayload, AuthTokens } from "../types/auth.type";
 
-const ACCESS_TOKEN_TTL = "1m";
+const ACCESS_TOKEN_TTL = "17m";
 const REFRESH_TOKEN_TTL = "7d";
 export const REFRESH_COOKIE_NAME = "refresh_token";
 export const REFRESH_TOKEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -47,20 +47,24 @@ export const issueAuthTokens = (payload: AuthTokenPayload): AuthTokens => {
 export const verifyRefreshToken = (token: string): AuthTokenPayload => {
   const decoded = jwt.verify(token, getRequiredSecret("JWT_REFRESH_SECRET"));
 
+  console.log("🚀 ~ verifyRefreshToken ~ decoded:", decoded);
+
   if (
     typeof decoded === "string" ||
-    typeof decoded.sub !== "string" ||
+    typeof decoded.user_id !== "string" ||
     typeof decoded.organization_id !== "string" ||
     typeof decoded.email !== "string" ||
-    typeof decoded.role !== "string"
+    typeof decoded.role_id !== "string" ||
+    typeof decoded.role_name !== "string"
   ) {
     throw new Error("Invalid refresh token payload");
   }
 
   return {
-    user_id: decoded.sub,
+    user_id: decoded.user_id,
     organization_id: decoded.organization_id,
     email: decoded.email,
-    role_id: decoded.role,
+    role_id: decoded.role_id,
+    role_name: decoded.role_name,
   };
 };

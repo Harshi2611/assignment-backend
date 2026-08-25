@@ -22,12 +22,33 @@ export const findUserByEmail = (email: string) => {
         as: "role",
         attributes: ["id", "name"],
       },
+      {
+        model: Organization,
+        as: "organization",
+        attributes: ["id", "name"],
+      },
     ],
   });
 };
 
-export const findUserById = (id: string) => {
-  return User.findByPk(id);
+export const findUserById = async (id: string) => {
+  return User.findOne({
+    where: {
+      id: id,
+    },
+    include: [
+      {
+        model: Role,
+        as: "role",
+        attributes: ["id", "name"],
+      },
+      {
+        model: Organization,
+        as: "organization",
+        attributes: ["id", "name"],
+      },
+    ],
+  });
 };
 
 export const ROLE_NAMES = {

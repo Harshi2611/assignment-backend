@@ -3,11 +3,13 @@ import { Role } from "../middleware/authorization.middleware";
 declare global {
   namespace Express {
     interface User {
-      user_id: number;
+      id: string;
       email: string;
-      role_id: number;
-      organization_id: number;
+      role_id: string;
+      organization_id: string;
       role_name: Role;
+      organization_name: string;
+      name: string;
     }
     interface Request {
       organization?: {
